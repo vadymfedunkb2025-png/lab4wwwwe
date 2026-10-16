@@ -1,0 +1,109 @@
+{
+    "total_events": 7,
+    "total_users": 3,
+    "action_statistics": {
+        "login": 2,
+        "read": 3,
+        "download": 1,
+        "logout": 1
+    },
+    "suspicious_events": [
+        {
+            "Timestamp": "2026-10-12T23:15:00",
+            "UserID": "user2",
+            "Action": "login",
+            "Resource": "admin",
+            "IP": "192.168.1.20",
+            "Reasons": [
+                "Активність у неробочий час"
+            ]
+        },
+        {
+            "Timestamp": "2026-10-13T02:30:00",
+            "UserID": "user2",
+            "Action": "read",
+            "Resource": "database",
+            "IP": "192.168.1.20",
+            "Reasons": [
+                "Активність у неробочий час"
+            ]
+        },
+        {
+            "Timestamp": "2026-10-17T14:00:00",
+            "UserID": "user3",
+            "Action": "download",
+            "Resource": "files",
+            "IP": "192.168.1.30",
+            "Reasons": [
+                "Активність у вихідний день"
+            ]
+        },
+        {
+            "Timestamp": "2026-10-18T11:45:00",
+            "UserID": "user1",
+            "Action": "read",
+            "Resource": "users",
+            "IP": "192.168.1.10",
+            "Reasons": [
+                "Активність у вихідний день"
+            ]
+        }
+    ],
+    "user_activity": {
+        "user1": [
+            {
+                "Timestamp": "2026-10-12T09:15:00",
+                "UserID": "user1",
+                "Action": "login",
+                "Resource": "home",
+                "IP": "192.168.1.10"
+            },
+            {
+                "Timestamp": "2026-10-12T10:20:00",
+                "UserID": "user1",
+                "Action": "read",
+                "Resource": "documents",
+                "IP": "192.168.1.10"
+            },
+            {
+                "Timestamp": "2026-10-18T11:45:00",
+                "UserID": "user1",
+                "Action": "read",
+                "Resource": "users",
+                "IP": "192.168.1.10"
+            }
+        ],
+        "user2": [
+            {
+                "Timestamp": "2026-10-12T23:15:00",
+                "UserID": "user2",
+                "Action": "login",
+                "Resource": "admin",
+                "IP": "192.168.1.20"
+            },
+            {
+                "Timestamp": "2026-10-13T02:30:00",
+                "UserID": "user2",
+                "Action": "read",
+                "Resource": "database",
+                "IP": "192.168.1.20"
+            }
+        ],
+        "user3": [
+            {
+                "Timestamp": "2026-10-17T14:00:00",
+                "UserID": "user3",
+                "Action": "download",
+                "Resource": "files",
+                "IP": "192.168.1.30"
+            },
+            {
+                "Timestamp": "2026-10-14T12:00:00",
+                "UserID": "user3",
+                "Action": "logout",
+                "Resource": "home",
+                "IP": "192.168.1.30"
+            }
+        ]
+    }
+}

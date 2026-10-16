@@ -1,0 +1,5 @@
+Timestamp,UserID,Action,Resource,IP
+2026-09-27 10:15:00,a_johnson,GET,/dashboard,10.0.0.12
+2026-09-27 02:14:03,j_smith,GET,Confidential_HR_DB,192.168.1.50
+2026-09-27 02:14:05,j_smith,GET,/api/v1/export,192.168.1.50
+2026-09-28 03:45:12,m_taylor,ACCESS,Finance_Server_NAS,192.168.1.110
