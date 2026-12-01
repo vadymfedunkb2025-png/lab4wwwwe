@@ -1,150 +1,229 @@
+"""Завдання 1: модель користувача, сеансу, журналу аудиту та облікового запису."""
+
+from __future__ import annotations
+
 import hashlib
-import secrets
-from datetime import datetime, timedelta, timezone
+import hmac
+import os
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+PBKDF2_ITERATIONS = 200_000
+SALT_SIZE_BYTES = 16
+SESSION_TIMEOUT_SEC = 900
+# Спрощена перевірка: локальна частина починається з літери, 3-64 символи
+# (латиниця, цифри, "_"), далі "@" і домен щонайменше з однією крапкою.
+EMAIL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{2,63}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$")
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 class User:
-    def __init__(self, user_id, username, email, password):
-        self.user_id = user_id
+    """Користувач із безпечним зберіганням пароля (PBKDF2-HMAC-SHA256 + сіль)."""
+
+    def __init__(
+        self, username: str, email: str, role: str, password: str, active: bool = True
+    ) -> None:
         self.username = username
-        self.email = email
-        self.salt = secrets.token_bytes(16)
-        self.password_hash = self._hash_password(password)
-
-    def _hash_password(self, password):
-        return hashlib.pbkdf2_hmac(
-            "sha256",
-            password.encode(),
-            self.salt,
-            100000
-        )
-
-    def verify_password(self, password):
-        return self.password_hash == hashlib.pbkdf2_hmac(
-            "sha256",
-            password.encode(),
-            self.salt,
-            100000
-        )
+        self.email = email  # проходить через setter з валідацією
+        self.role = role
+        self.active = active
+        self.__password_hash = b""
+        self.__password_salt = b""
+        self.set_password(password)
 
     @property
-    def email(self):
+    def email(self) -> str:
         return self._email
 
     @email.setter
-    def email(self, value):
-        if "@" not in value or "." not in value.split("@")[-1]:
-            raise ValueError("Некоректна електронна пошта")
+    def email(self, value: str) -> None:
+        if not isinstance(value, str) or not EMAIL_RE.fullmatch(value):
+            raise ValueError(f"Некоректний email: {value!r}")
         self._email = value
 
-    def __str__(self):
-        return f"{self.username} ({self.email})"
+    @staticmethod
+    def _derive(password: str, salt: bytes) -> bytes:
+        return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS)
+
+    def set_password(self, password: str) -> None:
+        if not isinstance(password, str) or not password:
+            raise ValueError("Пароль має бути непорожнім рядком")
+        self.__password_salt = os.urandom(SALT_SIZE_BYTES)
+        self.__password_hash = self._derive(password, self.__password_salt)
+
+    def check_password(self, password: str) -> bool:
+        candidate = self._derive(password, self.__password_salt)
+        return hmac.compare_digest(candidate, self.__password_hash)
+
+    def deactivate(self) -> None:
+        self.active = False
+
+    def __str__(self) -> str:
+        state = "active" if self.active else "inactive"
+        return f"User(username={self.username}, email={self.email}, role={self.role}, {state})"
 
 
 class Admin(User):
-    def __init__(self, user_id, username, email, password, permissions=None):
-        super().__init__(user_id, username, email, password)
-        self.permissions = permissions or []
+    """Адміністратор: користувач + набір дозволів (відношення Is-A)."""
 
-    def has_permission(self, permission):
+    def __init__(
+        self,
+        username: str,
+        email: str,
+        password: str,
+        permissions: Iterable[str] | None = None,
+        active: bool = True,
+    ) -> None:
+        super().__init__(username, email, "admin", password, active)
+        self.permissions: set[str] = set(permissions) if permissions else set()
+
+    def grant_permission(self, permission: str) -> None:
+        self.permissions.add(permission)
+
+    def revoke_permission(self, permission: str) -> None:
+        self.permissions.discard(permission)
+
+    def has_permission(self, permission: str) -> bool:
         return permission in self.permissions
 
-    def add_permission(self, permission):
-        if permission not in self.permissions:
-            self.permissions.append(permission)
+    def __str__(self) -> str:
+        perms = ", ".join(sorted(self.permissions)) or "none"
+        return f"{super().__str__()} permissions=[{perms}]"
 
 
 class Session:
-    def __init__(self, user_id, timeout_minutes=30):
-        self.user_id = user_id
-        self.created_at = datetime.now(timezone.utc)
-        self.last_activity = self.created_at
-        self.timeout_minutes = timeout_minutes
-        self.active = True
+    """Сеанс користувача; час зберігається в UTC з часовим поясом."""
 
-    def update_activity(self):
-        self.last_activity = datetime.now(timezone.utc)
+    def __init__(self, ip: str, login_time: datetime | None = None) -> None:
+        self.ip = ip
+        self.login_time = login_time or _utcnow()
+        self.last_activity = self.login_time
 
-    def is_expired(self):
-        return (
-            datetime.now(timezone.utc) - self.last_activity
-            > timedelta(minutes=self.timeout_minutes)
-        )
+    def touch(self) -> None:
+        self.last_activity = _utcnow()
 
-    def close(self):
-        self.active = False
+    def is_active(self, timeout_sec: int, now: datetime | None = None) -> bool:
+        if timeout_sec <= 0:
+            raise ValueError("timeout_sec має бути додатним")
+        now = now or _utcnow()
+        return now - self.last_activity <= timedelta(seconds=timeout_sec)
 
 
-@dataclass
-class AuditLog:
-    user_id: str
+@dataclass(frozen=True)
+class AuditEntry:
+    """Один запис аудиту (незмінний). Паролі сюди не потрапляють."""
+
+    username: str
     action: str
-    timestamp: str = field(
-        default_factory=lambda: datetime.now(timezone.utc).isoformat()
-    )
-    details: str = ""
+    timestamp: datetime = field(default_factory=_utcnow)
 
-    def to_dict(self):
-        return {
-            "user_id": self.user_id,
-            "action": self.action,
-            "timestamp": self.timestamp,
-            "details": self.details
-        }
+
+class AuditLog:
+    def __init__(self) -> None:
+        self.entries: list[AuditEntry] = []
+
+    def add_log(self, username: str, action: str) -> None:
+        self.entries.append(AuditEntry(username=username, action=action))
+
+    def show_all(self) -> list[str]:
+        lines = [
+            f"{e.timestamp.isoformat(timespec='seconds')} | {e.username} | {e.action}"
+            for e in self.entries
+        ]
+        for line in lines:
+            print(line)
+        return lines
 
 
 class UserAccount:
-    def __init__(self, user):
+    """Композиція (Has-A): User + Session + AuditLog."""
+
+    _ALLOWED_KEYS = {"user": User, "session": (Session, type(None)), "audit": AuditLog}
+
+    def __init__(
+        self,
+        user: User,
+        audit: AuditLog | None = None,
+        session: Session | None = None,
+    ) -> None:
         self.user = user
-        self.session = None
-        self.audit_logs = []
+        self.audit = audit if audit is not None else AuditLog()
+        self.session = session
 
-    def login(self, password):
-        if self.user.verify_password(password):
-            self.session = Session(self.user.user_id)
-            self.audit_logs.append(
-                AuditLog(self.user.user_id, "login", details="Успішний вхід")
-            )
-            return True
-
-        self.audit_logs.append(
-            AuditLog(self.user.user_id, "failed_login", details="Невірний пароль")
+    def login(self, username: str, password: str, ip: str) -> bool:
+        ok = (
+            self.user.active
+            and username == self.user.username
+            and self.user.check_password(password)
         )
-        return False
+        if not ok:
+            self.audit.add_log(username, "login_failure")
+            return False
+        self.session = Session(ip)
+        self.session.touch()
+        self.audit.add_log(username, "login_success")
+        return True
 
-    def logout(self):
-        if self.session and self.session.active:
-            self.session.close()
-            self.audit_logs.append(
-                AuditLog(self.user.user_id, "logout", details="Вихід із системи")
-            )
+    def is_authenticated(self) -> bool:
+        # Лише перевірка: last_activity тут не оновлюється.
+        return self.session is not None and self.session.is_active(SESSION_TIMEOUT_SEC)
+
+    def logout(self) -> None:
+        if self.session is not None:
+            self.audit.add_log(self.user.username, "logout")
             self.session = None
 
-    def __getitem__(self, key):
-        return getattr(self.user, key)
+    def __getitem__(self, key: str):
+        if key not in self._ALLOWED_KEYS:
+            raise KeyError(key)
+        return getattr(self, key)
 
-    def __setitem__(self, key, value):
-        setattr(self.user, key, value)
+    def __setitem__(self, key: str, value) -> None:
+        if key not in self._ALLOWED_KEYS:
+            raise KeyError(key)
+        if not isinstance(value, self._ALLOWED_KEYS[key]):
+            raise TypeError(f"Неправильний тип для {key!r}: {type(value).__name__}")
+        setattr(self, key, value)
 
 
-if __name__ == "__main__":
-    user = User("1", "vadym", "vadym@example.com", "Password123!")
-    account = UserAccount(user)
+def run_demo() -> None:
+    """Демонстраційний сценарій (викликається лише з main.py demo)."""
+    audit = AuditLog()
+    user = User("alice_01", "alice_01@example.com", "analyst", "S3cret!pass")
+    account = UserAccount(user, audit)
+    print("==", user)
 
-    print("Користувач:", user)
-    print("Авторизація:", account.login("Password123!"))
-    print("Журнал:", [log.to_dict() for log in account.audit_logs])
+    print("== Невдалий вхід:", account.login("alice_01", "wrong", "10.0.0.5"))
+    print("== Успішний вхід:", account.login("alice_01", "S3cret!pass", "10.0.0.5"))
+    print("== Автентифіковано:", account.is_authenticated())
 
+    user.email = "alice_new@example.org"
+    print("== Новий email:", user.email)
+    try:
+        user.email = "1bad@x"
+    except ValueError as exc:
+        print("== Помилка валідації:", exc)
+
+    admin = Admin("root_adm", "root_adm@example.com", "AdminPass#1", {"read"})
+    admin.grant_permission("write")
+    admin.revoke_permission("read")
+    print("==", admin, "| has write:", admin.has_permission("write"))
+
+    old = Session("10.0.0.5", _utcnow() - timedelta(seconds=SESSION_TIMEOUT_SEC + 60))
+    account["session"] = old
+    print("== Після таймауту автентифіковано:", account.is_authenticated())
+    for key, value in (("password", 1), ("session", "x")):
+        try:
+            account[key] = value
+        except (KeyError, TypeError) as exc:
+            print(f"== {type(exc).__name__}: {exc}")
+
+    account.login("alice_01", "S3cret!pass", "10.0.0.5")
     account.logout()
-
-    admin = Admin(
-        "2",
-        "admin",
-        "admin@example.com",
-        "Admin123!",
-        ["read_logs", "manage_users"]
-    )
-
-    print("Адміністратор:", admin)
-    print("Дозвіл read_logs:", admin.has_permission("read_logs"))
+    print("== Журнал аудиту:")
+    audit.show_all()
