@@ -28,7 +28,7 @@ export default function App() {
     <div className="container">
       <header className="card header-main">
         <div>
-          <h1 className="title">Федунь Вадим</h1>
+          <h1 className="title">Федунь Вадим12</h1>
           <p className="subtitle">Frontend Developer (React) / Cybersecurity Student</p>
           <p className="contact-info">
             Email: <a href="mailto:vadym.fedun.kb.2025@lpnu.ua">vadym.fedun.kb.2025@lpnu.ua</a> | 
